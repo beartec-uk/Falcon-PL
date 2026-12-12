@@ -40,6 +40,10 @@ contract FalconQcBridgeV3 {
         bool resolved;
     }
 
+    /// @notice Blocks between `openClaim` and the earliest `take`. Same CSV-style delay and revert
+    ///         reason (`"csv"`) as the legacy `FalconDestLock`.
+    uint64 public constant CLAIM_DELAY = 6;
+
     /// @dev Same shape as FalconQcBridgeV2.Claim (no `challenged` field).
     struct Claim {
         address payable dest;
@@ -357,8 +361,9 @@ contract FalconQcBridgeV3 {
             require(ethPool >= amount, "pool");
             ethPool -= amount;
         }
-        claims[noteId] = Claim(dest, amount, isUsdc, uint64(block.number), fplHeight, leaf, true, false);
-        emit ClaimOpened(noteId, dest, amount, isUsdc, uint64(block.number));
+        uint64 ready = uint64(block.number) + CLAIM_DELAY;
+        claims[noteId] = Claim(dest, amount, isUsdc, ready, fplHeight, leaf, true, false);
+        emit ClaimOpened(noteId, dest, amount, isUsdc, ready);
     }
 
     /// @notice Pay an open claim. Only the recorded dest may call this.
@@ -371,6 +376,7 @@ contract FalconQcBridgeV3 {
         Claim storage c = claims[noteId];
         require(c.open && !c.taken, "state");
         require(msg.sender == c.dest, "dest");
+        require(block.number >= c.readyBlock, "csv");
         c.taken = true;
         c.open = false;
         if (c.usdc) {

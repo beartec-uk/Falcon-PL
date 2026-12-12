@@ -638,6 +638,7 @@ contract FalconQcBridgeV3Test is Test {
         vm.expectRevert(bytes("anchor"));
         anchorBr.openClaim(noteOld, dest, amount, false, empty, 0, TIP);
         uint256 before = dest.balance;
+        vm.roll(block.number + jumpBr.CLAIM_DELAY());
         vm.prank(dest);
         jumpBr.take(noteNew);
         assertEq(dest.balance, before + amount);
@@ -984,6 +985,7 @@ contract FalconQcBridgeV3Test is Test {
         br.take(rid);
 
         uint256 before = alice.balance;
+        vm.roll(block.number + br.CLAIM_DELAY());
         vm.prank(alice);
         br.take(rid);
         assertEq(alice.balance, before + 1 ether);
@@ -1037,6 +1039,7 @@ contract FalconQcBridgeV3Test is Test {
         assertEq(br.ethPool(), poolAfterRefund);
         assertTrue(_resolved(id));
 
+        vm.roll(block.number + br.CLAIM_DELAY());
         vm.prank(alice);
         br.take(rid);
     }
@@ -1082,6 +1085,7 @@ contract FalconQcBridgeV3Test is Test {
         br.openClaim(rid, payable(alice), 1_000_000, true, proof, 0, TIP + 8);
         vm.expectRevert(bytes("exists"));
         br.openClaim(rid, payable(alice), 1_000_000, true, proof, 0, TIP + 8);
+        vm.roll(block.number + br.CLAIM_DELAY());
         vm.prank(alice);
         br.take(rid);
         assertEq(usdc.balanceOf(alice), 5_000_000);
@@ -1101,6 +1105,7 @@ contract FalconQcBridgeV3Test is Test {
 
         uint256 before = address(recv).balance;
         uint256 bridgeBefore = address(br).balance;
+        vm.roll(block.number + br.CLAIM_DELAY());
         recv.take();
         assertTrue(recv.sawReenter());
         assertFalse(recv.reenterOk());
@@ -1169,11 +1174,84 @@ contract FalconQcBridgeV3Test is Test {
         bytes32[] memory proof;
         local.openClaim(note, dest, amount, true, proof, 0, height);
         token.setTransferReturnsFalse(true);
+        vm.roll(block.number + local.CLAIM_DELAY());
         vm.prank(dest);
         vm.expectRevert(bytes("xfer"));
         local.take(note);
         assertEq(token.balanceOf(dest), 0);
         assertEq(local.usdcPool(), 150);
+    }
+
+
+    // ---- Claim delay: take is refused until readyBlock (open block + CLAIM_DELAY) ----
+
+    function _openDelayClaim(bytes32 note, address payable dest, uint256 amount) internal returns (uint64 ready) {
+        br.fundPool{value: amount}(0);
+        bytes32 leaf = br.withdrawLeaf(note, dest, amount, false);
+        uint64 height = TIP + 40;
+        _submit(br, height, bytes32(uint256(40)), leaf, keccak256("nr"), _nextLeaves(), _idx(), _zeroA());
+        bytes32[] memory proof;
+        uint256 opened = block.number;
+        br.openClaim(note, dest, amount, false, proof, 0, height);
+        (, , , ready, , , , ) = br.claims(note);
+        assertEq(ready, opened + br.CLAIM_DELAY());
+    }
+
+    function testClaimDelayIsSixBlocks() public view {
+        assertEq(br.CLAIM_DELAY(), 6);
+    }
+
+    function testTakeBeforeReadyBlockRevertsCsv() public {
+        address payable dest = payable(address(0xD00D));
+        bytes32 note = keccak256("delay-note-early");
+        uint64 ready = _openDelayClaim(note, dest, 1 ether);
+        uint256 before = dest.balance;
+        // Same block as openClaim.
+        vm.prank(dest);
+        vm.expectRevert(bytes("csv"));
+        br.take(note);
+        // One block before readyBlock.
+        vm.roll(uint256(ready) - 1);
+        vm.prank(dest);
+        vm.expectRevert(bytes("csv"));
+        br.take(note);
+        assertEq(dest.balance, before);
+        assertEq(address(br).balance, 1 ether);
+    }
+
+    function testTakeAtReadyBlockSucceeds() public {
+        address payable dest = payable(address(0xD00D));
+        bytes32 note = keccak256("delay-note-at");
+        uint64 ready = _openDelayClaim(note, dest, 1 ether);
+        vm.roll(uint256(ready));
+        uint256 before = dest.balance;
+        vm.prank(dest);
+        br.take(note);
+        assertEq(dest.balance, before + 1 ether);
+    }
+
+    function testTakeAfterReadyBlockSucceeds() public {
+        address payable dest = payable(address(0xD00D));
+        bytes32 note = keccak256("delay-note-after");
+        uint64 ready = _openDelayClaim(note, dest, 1 ether);
+        vm.roll(uint256(ready) + 100);
+        uint256 before = dest.balance;
+        vm.prank(dest);
+        br.take(note);
+        assertEq(dest.balance, before + 1 ether);
+    }
+
+    function testClaimOpenedEmitsReadyBlock() public {
+        address payable dest = payable(address(0xD00D));
+        bytes32 note = keccak256("delay-note-event");
+        br.fundPool{value: 1 ether}(0);
+        bytes32 leaf = br.withdrawLeaf(note, dest, 1 ether, false);
+        uint64 height = TIP + 40;
+        _submit(br, height, bytes32(uint256(40)), leaf, keccak256("nr"), _nextLeaves(), _idx(), _zeroA());
+        bytes32[] memory proof;
+        vm.expectEmit(true, false, false, true);
+        emit ClaimOpened(note, dest, 1 ether, false, uint64(block.number) + br.CLAIM_DELAY());
+        br.openClaim(note, dest, 1 ether, false, proof, 0, height);
     }
 
     function testOpenClaimWrongRecipientFailsMerkle() public {
@@ -1767,4 +1845,5 @@ contract FalconQcBridgeV3Test is Test {
 
     event HeaderProved(uint64 indexed height, bytes32 hash, bytes32 claimRoot, bytes32 nextCommitteeRoot);
     event CommitteeRotated(uint64 indexed height, bytes32 newRoot);
+    event ClaimOpened(bytes32 indexed noteId, address dest, uint256 amount, bool usdc, uint64 readyBlock);
 }
