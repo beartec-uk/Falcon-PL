@@ -22,6 +22,10 @@ These are the conditions for stepping back, not a date.
 
 Falcon's own seats can then unbond. Keeping an archive or one seed after that is optional. Treasury emission does not depend on those seats being online.
 
+## Post-quantum bridges
+
+How Falcon's bridges become post-quantum on the Falcon side, and ready for Bitcoin and Ethereum to follow: [PQ-BRIDGE-ROADMAP.md](PQ-BRIDGE-ROADMAP.md).
+
 ## Not in this phase
 
 Replacing the single admission key with more than one approver. That is a later release, because the public key is compiled into the binary. Also later, and tracked in `docs/ops/consensus-lottery-rewards.md` §4.3: a committee larger than six, quorum that scales with that committee, gossip that is not a full mesh, and a state root that hashes only the changes.
